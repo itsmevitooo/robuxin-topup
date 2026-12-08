@@ -1,8 +1,15 @@
 import { Link } from 'react-router-dom';
 import { Gem, ShieldCheck } from 'lucide-react';
+import { useStore } from '../context/StoreContext';
 import './Layout.css';
 
 export default function Footer() {
+  const { adminSettings } = useStore();
+  const support = adminSettings.supportContact || {
+    whatsapp: '+62 812-3456-7890',
+    email: 'support@robuxin.id',
+    hours: '08.00 – 23.00 WIB',
+  };
   return (
     <footer className="footer">
       <div className="container">
@@ -57,8 +64,9 @@ export default function Footer() {
             <h4>Bantuan</h4>
             <div className="footer-links">
               <Link to="/contact">Hubungi CS</Link>
-              <span>WhatsApp: +62 812-3456-7890</span>
-              <span>Jam Operasional: 08.00 – 23.00 WIB</span>
+              <span>WhatsApp: {support.whatsapp}</span>
+              <span>Email: {support.email}</span>
+              <span>Jam Operasional: {support.hours}</span>
             </div>
           </div>
         </div>

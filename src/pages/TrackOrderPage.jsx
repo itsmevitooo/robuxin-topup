@@ -20,11 +20,13 @@ const STEPS = [
 
 export default function TrackOrderPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialId = searchParams.get('id') || 'INV-20261207-002';
+  const initialId = searchParams.get('id') || '';
   const [query, setQuery] = useState(initialId);
-  const { getOrderById, orders } = useStore();
+  const { getOrderById } = useStore();
 
-  const order = getOrderById(searchParams.get('id') || initialId);
+  const order = (searchParams.get('id') || '').trim()
+    ? getOrderById(searchParams.get('id'))
+    : null;
   const currentStepIdx = order ? STEPS.findIndex((s) => s.key === order.status) : -1;
 
   const handleSearch = (e) => {
@@ -45,13 +47,13 @@ export default function TrackOrderPage() {
         <form
           onSubmit={handleSearch}
           className="card"
-          style={{ padding: 20, display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}
+          style={{ padding: 20, display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 28 }}
         >
           <input
             type="text"
             className="form-input"
             style={{ flex: 1, minWidth: 220 }}
-            placeholder="Masukkan Nomor Invoice (contoh: INV-20261207-001)"
+            placeholder="Masukkan Nomor Invoice Anda"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -59,25 +61,6 @@ export default function TrackOrderPage() {
             <Search size={17} /> Lacak Pesanan
           </button>
         </form>
-
-        {/* Quick sample invoices */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 28, alignItems: 'center' }}>
-          <span style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>Contoh Invoice:</span>
-          {orders.slice(0, 3).map((o) => (
-            <button
-              key={o.id}
-              type="button"
-              className="badge badge-blue"
-              style={{ border: 'none', cursor: 'pointer' }}
-              onClick={() => {
-                setQuery(o.id);
-                setSearchParams({ id: o.id });
-              }}
-            >
-              {o.id}
-            </button>
-          ))}
-        </div>
 
         {order ? (
           <div className="card" style={{ padding: 32 }}>

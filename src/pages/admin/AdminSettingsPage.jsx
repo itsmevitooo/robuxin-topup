@@ -9,6 +9,7 @@ export default function AdminSettingsPage() {
     updateAdminSettings,
     updatePaymentChannel,
     uploadPaymentQr,
+    addAdminRole,
     orders,
     adminUser,
   } = useStore();
@@ -16,6 +17,19 @@ export default function AdminSettingsPage() {
   const [savedNotice, setSavedNotice] = useState('');
   const [pendingQrFiles, setPendingQrFiles] = useState({});
   const [qrStatus, setQrStatus] = useState('');
+  const [newRoleForm, setNewRoleForm] = useState({
+    name: '',
+    username: '',
+    password: '',
+    role: 'Admin',
+  });
+
+  const handleAddRole = (e) => {
+    e.preventDefault();
+    if (!newRoleForm.name.trim() || !newRoleForm.password.trim()) return;
+    addAdminRole(newRoleForm);
+    setNewRoleForm({ name: '', username: '', password: '', role: 'Admin' });
+  };
 
   if (adminUser?.role !== 'Owner') {
     return (
@@ -289,6 +303,43 @@ export default function AdminSettingsPage() {
               </tbody>
             </table>
 
+            <form onSubmit={handleAddRole} className="row g-2 mb-3">
+              <div className="col-md-4">
+                <input
+                  type="text"
+                  className="form-control form-control-sm"
+                  placeholder="Nama"
+                  value={newRoleForm.name}
+                  onChange={(e) => setNewRoleForm({ ...newRoleForm, name: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="col-md-3">
+                <input
+                  type="text"
+                  className="form-control form-control-sm"
+                  placeholder="Username"
+                  value={newRoleForm.username}
+                  onChange={(e) => setNewRoleForm({ ...newRoleForm, username: e.target.value })}
+                />
+              </div>
+              <div className="col-md-3">
+                <input
+                  type="password"
+                  className="form-control form-control-sm"
+                  placeholder="Password"
+                  value={newRoleForm.password}
+                  onChange={(e) => setNewRoleForm({ ...newRoleForm, password: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="col-md-2">
+                <button type="submit" className="btn btn-primary btn-sm w-100">
+                  Tambah
+                </button>
+              </div>
+            </form>
+
             <div className="p-3 bg-light rounded-2 d-flex justify-content-between align-items-center">
               <div className="d-flex align-items-center gap-2">
                 <Shield size={18} className="text-primary" />
@@ -307,6 +358,67 @@ export default function AdminSettingsPage() {
                       security: {
                         ...adminSettings.security,
                         twoFactorEnabled: e.target.checked,
+                      },
+                    })
+                  }
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Support Contact Settings */}
+      <div className="col-lg-12">
+        <div className="card border-0 shadow-sm">
+          <div className="card-header bg-white py-3">
+            <h6 className="mb-0 fw-bold">Pengaturan Kontak &amp; Jam Operasional (Halaman Bantuan)</h6>
+          </div>
+          <div className="card-body">
+            <div className="row g-3">
+              <div className="col-md-4">
+                <label className="form-label small fw-semibold">Nomor WhatsApp CS</label>
+                <input
+                  type="text"
+                  className="form-control form-control-sm"
+                  value={adminSettings.supportContact?.whatsapp || ''}
+                  onChange={(e) =>
+                    updateAdminSettings({
+                      supportContact: {
+                        ...adminSettings.supportContact,
+                        whatsapp: e.target.value,
+                      },
+                    })
+                  }
+                />
+              </div>
+              <div className="col-md-4">
+                <label className="form-label small fw-semibold">Email Dukungan</label>
+                <input
+                  type="email"
+                  className="form-control form-control-sm"
+                  value={adminSettings.supportContact?.email || ''}
+                  onChange={(e) =>
+                    updateAdminSettings({
+                      supportContact: {
+                        ...adminSettings.supportContact,
+                        email: e.target.value,
+                      },
+                    })
+                  }
+                />
+              </div>
+              <div className="col-md-4">
+                <label className="form-label small fw-semibold">Jam Operasional</label>
+                <input
+                  type="text"
+                  className="form-control form-control-sm"
+                  value={adminSettings.supportContact?.hours || ''}
+                  onChange={(e) =>
+                    updateAdminSettings({
+                      supportContact: {
+                        ...adminSettings.supportContact,
+                        hours: e.target.value,
                       },
                     })
                   }

@@ -118,6 +118,11 @@ const INITIAL_ADMIN_SETTINGS = {
     twoFactorEnabled: true,
     sessionTimeoutMinutes: 30,
   },
+  supportContact: {
+    whatsapp: '+62 812-3456-7890',
+    email: 'support@robuxin.id',
+    hours: '08.00 – 23.00 WIB',
+  },
   adminRoles: [
     { id: 'a1', name: 'Rusdi Pratama', email: 'rusdi@Robuxin.id', role: 'Super Admin', active: true },
     { id: 'a2', name: 'Sinta Wijaya', email: 'sinta@Robuxin.id', role: 'Staff Proses', active: true },
@@ -294,13 +299,40 @@ export function StoreProvider({ children }) {
   }, [buyerPhone]);
 
   const loginAdmin = (username, password) => {
-    const found = ADMIN_ACCOUNTS.find(
-      (a) => a.username.toLowerCase() === username.trim().toLowerCase() && a.password === password
+    const customMatch = (adminSettings.adminRoles || []).find(
+      (a) =>
+        a.active &&
+        (a.username?.toLowerCase() === username.trim().toLowerCase() ||
+          a.name?.toLowerCase() === username.trim().toLowerCase()) &&
+        a.password === password
     );
+    const found =
+      customMatch ||
+      ADMIN_ACCOUNTS.find(
+        (a) => a.username.toLowerCase() === username.trim().toLowerCase() && a.password === password
+      );
     if (!found) return { ok: false, message: 'Username atau password salah.' };
-    const userObj = { username: found.username, name: found.name, role: found.role };
+    const userObj = { username: found.username || found.name, name: found.name, role: found.role };
     setAdminUser(userObj);
     return { ok: true, user: userObj };
+  };
+
+  const addAdminRole = ({ name, username, password, role }) => {
+    setAdminSettings((prev) => ({
+      ...prev,
+      adminRoles: [
+        ...(prev.adminRoles || []),
+        {
+          id: `a-${Date.now()}`,
+          name: name.trim(),
+          username: (username || name).trim().toLowerCase(),
+          password,
+          email: `${(username || name).trim().toLowerCase()}@robuxin.id`,
+          role: role || 'Admin',
+          active: true,
+        },
+      ],
+    }));
   };
 
   const logoutAdmin = () => setAdminUser(null);
@@ -719,6 +751,7 @@ export function StoreProvider({ children }) {
         adminUser,
         loginAdmin,
         logoutAdmin,
+        addAdminRole,
         buyerPhone,
         loginBuyer,
         logoutBuyer,
