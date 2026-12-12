@@ -123,16 +123,8 @@ const INITIAL_ADMIN_SETTINGS = {
     email: 'support@robuxin.id',
     hours: '08.00 – 23.00 WIB',
   },
-  adminRoles: [
-    { id: 'a1', name: 'Rusdi Pratama', email: 'rusdi@Robuxin.id', role: 'Super Admin', active: true },
-    { id: 'a2', name: 'Sinta Wijaya', email: 'sinta@Robuxin.id', role: 'Staff Proses', active: true },
-    { id: 'a3', name: 'Bima Saputra', email: 'bima@Robuxin.id', role: 'CS', active: true },
-  ],
-  activityLogs: [
-    { id: 'l1', time: '2026-12-07 09:50', actor: 'Sinta Wijaya', action: 'Memproses pesanan INV-20261207-002' },
-    { id: 'l2', time: '2026-12-07 08:45', actor: 'Rusdi Pratama', action: 'Mengaktifkan promo RBXBARU' },
-    { id: 'l3', time: '2026-12-07 08:32', actor: 'System', action: 'Pembayaran QRIS diterima untuk INV-20261207-001' },
-  ],
+  adminRoles: [],
+  activityLogs: [],
 };
 
 export function StoreProvider({ children }) {
@@ -209,6 +201,97 @@ export function StoreProvider({ children }) {
   }, [reviews]);
 
   useEffect(() => {
+    // Hydrate live data from MySQL backend on mount
+    fetch(`${API_URL}/api/packages`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.packages) {
+          setPackages(
+            data.packages.map((p) => ({
+              id: p.id,
+              amount: Number(p.amount),
+              price: Number(p.price),
+              costPrice: Number(p.cost_price || 0),
+              discountPercent: Number(p.discount_percent || 0),
+              active: Boolean(p.active),
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+
+    fetch(`${API_URL}/api/delivery-methods`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.deliveryMethods) {
+          setDeliveryMethods(
+            data.deliveryMethods.map((m) => ({
+              id: m.id,
+              name: m.name,
+              ratePerRobux: Number(m.rate_per_robux),
+              eta: m.eta,
+              taxNote: m.tax_note,
+              shortDesc: m.short_desc,
+              requiresGamepass: m.id === 'gamepass',
+              active: Boolean(m.active),
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+
+    fetch(`${API_URL}/api/payment-methods`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.paymentMethods) {
+          setAdminSettings((prev) => ({
+            ...prev,
+            paymentChannels: data.paymentMethods.map((pm) => ({
+              id: pm.id,
+              code: pm.code,
+              name: pm.name,
+              type: pm.type,
+              accountNumber: pm.account_number || '',
+              accountHolder: pm.account_holder || '',
+              feeType: pm.fee_type || 'fixed',
+              feeValue: Number(pm.fee_value || 0),
+              fee: Number(pm.fee_value || 0),
+              qrImageUrl: pm.qr_image_url
+                ? pm.qr_image_url.startsWith('http')
+                  ? pm.qr_image_url
+                  : `${API_URL}${pm.qr_image_url}`
+                : '',
+              instruction: pm.instruction || '',
+              active: Boolean(pm.active),
+            })),
+          }));
+        }
+      })
+      .catch(() => {});
+
+    fetch(`${API_URL}/api/reviews/public`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.reviews) {
+          setReviews(
+            data.reviews.map((r) => ({ ...r, moderation_status: 'published' }))
+          );
+        }
+      })
+      .catch(() => {});
+
+    fetch(`${API_URL}/api/settings/contact`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.supportContact) {
+          setAdminSettings((prev) => ({
+            ...prev,
+            supportContact: data.supportContact,
+          }));
+        }
+      })
+      .catch(() => {});
+
     const socket = io(API_URL, { autoConnect: true, reconnectionAttempts: 2 });
     socket.on('reviews:updated', (payload) => {
       if (payload?.reviews) {
@@ -267,7 +350,8 @@ export function StoreProvider({ children }) {
 
   const [adminUser, setAdminUser] = useState(() => {
     try {
-      const saved = localStorage.getItem('Robuxin_admin_user');
+      localStorage.removeItem('Robuxin_admin_user');
+      const saved = sessionStorage.getItem('Robuxin_admin_user');
       return saved ? JSON.parse(saved) : null;
     } catch {
       return null;
@@ -284,9 +368,31 @@ export function StoreProvider({ children }) {
 
   useEffect(() => {
     if (adminUser) {
-      localStorage.setItem('Robuxin_admin_user', JSON.stringify(adminUser));
+      sessionStorage.setItem('Robuxin_admin_user', JSON.stringify(adminUser));
+      if (adminUser.role === 'Owner') {
+        fetch(`${API_URL}/api/admin/users`, {
+          headers: { 'x-admin-role': 'Owner' },
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            if (data?.users) {
+              setAdminSettings((prev) => ({
+                ...prev,
+                adminRoles: data.users.map((u) => ({
+                  id: u.id,
+                  name: u.full_name,
+                  username: u.username,
+                  email: `${u.username}@robuxin.id`,
+                  role: u.role,
+                  active: Boolean(u.active),
+                })),
+              }));
+            }
+          })
+          .catch(() => {});
+      }
     } else {
-      localStorage.removeItem('Robuxin_admin_user');
+      sessionStorage.removeItem('Robuxin_admin_user');
     }
   }, [adminUser]);
 
@@ -298,41 +404,91 @@ export function StoreProvider({ children }) {
     }
   }, [buyerPhone]);
 
-  const loginAdmin = (username, password) => {
-    const customMatch = (adminSettings.adminRoles || []).find(
-      (a) =>
-        a.active &&
-        (a.username?.toLowerCase() === username.trim().toLowerCase() ||
-          a.name?.toLowerCase() === username.trim().toLowerCase()) &&
-        a.password === password
-    );
+  const loginAdmin = async (username, password) => {
+    const cleanUser = username.trim();
+    try {
+      const res = await fetch(`${API_URL}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: cleanUser, password }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setAdminUser(data.user);
+        return { ok: true, user: data.user };
+      }
+      if (res.status === 401 || res.status === 400) {
+        const errData = await res.json().catch(() => ({}));
+        return { ok: false, message: errData.message || 'Username atau password salah.' };
+      }
+    } catch {
+      // Fallback local if backend offline
+    }
+
+    const list = adminSettings.adminRoles || [];
     const found =
-      customMatch ||
-      ADMIN_ACCOUNTS.find(
-        (a) => a.username.toLowerCase() === username.trim().toLowerCase() && a.password === password
-      );
+      list.find((a) => a.active && a.username === cleanUser && a.password === password) ||
+      ADMIN_ACCOUNTS.find((a) => a.username === cleanUser && a.password === password);
     if (!found) return { ok: false, message: 'Username atau password salah.' };
-    const userObj = { username: found.username || found.name, name: found.name, role: found.role };
+    const userObj = { username: found.username, name: found.name, role: found.role };
     setAdminUser(userObj);
     return { ok: true, user: userObj };
   };
 
-  const addAdminRole = ({ name, username, password, role }) => {
+  const addAdminRole = async ({ name, username, password, role }) => {
+    const validRole = role === 'Owner' ? 'Owner' : 'Admin';
+    const cleanUsername = (username || '').trim();
+    if (!cleanUsername) return;
+
+    let newId = `a-${Date.now()}`;
+    try {
+      const res = await fetch(`${API_URL}/api/admin/users`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-role': adminUser?.role || 'Owner',
+        },
+        body: JSON.stringify({
+          username: cleanUsername,
+          password,
+          full_name: name.trim(),
+          role: validRole,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.id) newId = data.id;
+      }
+    } catch {
+      // Fallback local
+    }
+
     setAdminSettings((prev) => ({
       ...prev,
       adminRoles: [
         ...(prev.adminRoles || []),
         {
-          id: `a-${Date.now()}`,
+          id: newId,
           name: name.trim(),
-          username: (username || name).trim().toLowerCase(),
+          username: cleanUsername,
           password,
-          email: `${(username || name).trim().toLowerCase()}@robuxin.id`,
-          role: role || 'Admin',
+          email: `${cleanUsername}@robuxin.id`,
+          role: validRole,
           active: true,
         },
       ],
     }));
+  };
+
+  const deleteAdminRole = (id) => {
+    setAdminSettings((prev) => ({
+      ...prev,
+      adminRoles: (prev.adminRoles || []).filter((a) => a.id !== id),
+    }));
+    fetch(`${API_URL}/api/admin/users/${id}`, {
+      method: 'DELETE',
+      headers: { 'x-admin-role': adminUser?.role || 'Owner' },
+    }).catch(() => {});
   };
 
   const logoutAdmin = () => setAdminUser(null);
@@ -441,7 +597,7 @@ export function StoreProvider({ children }) {
     localStorage.setItem('Robuxin_usernames', JSON.stringify(savedUsernames));
   }, [savedUsernames]);
 
-  const createOrder = (payload) => {
+  const createOrder = async (payload) => {
     const now = new Date();
     const dateStr = now.toISOString().slice(0, 10).replace(/-/g, '');
     const seq = String(orders.length + 1).padStart(3, '0');
@@ -454,25 +610,56 @@ export function StoreProvider({ children }) {
       (c) => c.id === payload.paymentMethodId || c.name === payload.paymentMethod
     );
 
-    const newOrder = {
-      id: newId,
-      createdAt: now.toISOString(),
-      expiresAt,
-      status: 'waiting_payment',
-      adminNote: '',
-      proofUrl: '',
-      refundReason: '',
-      buyerConfirmedAt: null,
-      accountNumber: selectedChannel?.accountNumber || '',
-      accountHolder: selectedChannel?.accountHolder || '',
-      paymentType: selectedChannel?.type || 'qr',
-      qrImageUrl: selectedChannel?.qrImageUrl || '',
-      paymentInstruction: selectedChannel?.instruction || '',
-      ...payload,
-    };
+    try {
+      const res = await fetch(`${API_URL}/api/checkout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          invoice_code: newId,
+          roblox_username: payload.username,
+          whatsapp_number: payload.contact,
+          method_name: payload.methodName,
+          robux_amount: payload.robuxAmount,
+          subtotal: payload.subtotal,
+          payment_method_id: payload.paymentMethodId || selectedChannel?.id || 'qris',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { ok: false, message: data.message || 'Gagal membuat pesanan ke server.' };
+      }
 
-    setOrders((prev) => [newOrder, ...prev]);
-    return newOrder;
+      const newOrder = {
+        id: data.invoice_code || newId,
+        createdAt: now.toISOString(),
+        expiresAt,
+        status: 'waiting_payment',
+        adminNote: '',
+        proofUrl: '',
+        refundReason: '',
+        buyerConfirmedAt: null,
+        accountNumber: data.account_number ?? selectedChannel?.accountNumber ?? '',
+        accountHolder: data.account_holder ?? selectedChannel?.accountHolder ?? '',
+        paymentType: selectedChannel?.type || 'qr',
+        qrImageUrl: data.qr_image_url
+          ? data.qr_image_url.startsWith('http')
+            ? data.qr_image_url
+            : `${API_URL}${data.qr_image_url}`
+          : selectedChannel?.qrImageUrl || '',
+        paymentInstruction: data.instruction || selectedChannel?.instruction || '',
+        ...payload,
+        gatewayFee: data.admin_fee ?? payload.gatewayFee,
+        total: data.total_idr ?? payload.total,
+      };
+
+      setOrders((prev) => [newOrder, ...prev]);
+      return { ok: true, order: newOrder };
+    } catch {
+      return {
+        ok: false,
+        message: 'Tidak dapat terhubung ke server backend. Pastikan server Node.js berjalan.',
+      };
+    }
   };
 
   const getOrderById = (id) => {
@@ -617,6 +804,16 @@ export function StoreProvider({ children }) {
 
   const updateAdminSettings = (partial) => {
     setAdminSettings((prev) => ({ ...prev, ...partial }));
+    if (partial.supportContact) {
+      fetch(`${API_URL}/api/admin/settings/contact`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-role': adminUser?.role || 'Owner',
+        },
+        body: JSON.stringify(partial.supportContact),
+      }).catch(() => {});
+    }
   };
 
   const updateDeliveryMethod = (id, updates) => {
@@ -752,6 +949,7 @@ export function StoreProvider({ children }) {
         loginAdmin,
         logoutAdmin,
         addAdminRole,
+        deleteAdminRole,
         buyerPhone,
         loginBuyer,
         logoutBuyer,

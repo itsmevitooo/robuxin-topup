@@ -11,11 +11,6 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
-INSERT IGNORE INTO users (username, password_hash, full_name, role, active)
-VALUES
-  ('owner', 'owner123', 'Rusdi Pratama', 'Owner', TRUE),
-  ('admin', 'admin123', 'Sinta Wijaya', 'Admin', TRUE);
-
 CREATE TABLE IF NOT EXISTS orders (
   id INT AUTO_INCREMENT PRIMARY KEY,
   invoice_code VARCHAR(50) NOT NULL UNIQUE,
@@ -88,6 +83,17 @@ INSERT IGNORE INTO delivery_methods (id, name, rate_per_robux, eta, tax_note, sh
 VALUES
   ('gamepass', 'Via Gamepass', 135, '5–7 Hari Pending Roblox', 'Pajak Roblox 30% (atur harga sesuai panduan)', 'Buat Gamepass di game/place Anda, lalu kirimkan tautannya. Aman tanpa perlu login akun.', TRUE),
   ('gift', 'Via Gift', 145, 'Instan (5–15 Menit)', 'Tanpa potongan pajak (0%)', 'Pengiriman langsung via Gift item/gamepass instan tanpa masa pending.', TRUE);
+
+CREATE TABLE IF NOT EXISTS site_settings (
+  setting_key VARCHAR(50) PRIMARY KEY,
+  whatsapp VARCHAR(64) NOT NULL,
+  email VARCHAR(100) NOT NULL,
+  hours VARCHAR(100) NOT NULL,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+INSERT IGNORE INTO site_settings (setting_key, whatsapp, email, hours)
+VALUES ('support_contact', '+62 812-3456-7890', 'support@robuxin.id', '08.00 – 23.00 WIB');
 
 CREATE TABLE IF NOT EXISTS reviews (
   id INT AUTO_INCREMENT PRIMARY KEY,

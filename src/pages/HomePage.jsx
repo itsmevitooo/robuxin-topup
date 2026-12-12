@@ -54,9 +54,7 @@ export default function HomePage() {
   const [methodId, setMethodId] = useState(
     activeDeliveryMethods[0]?.id || DELIVERY_METHODS[0].id
   );
-  const [selectedPkgId, setSelectedPkgId] = useState(
-    activePackages[2]?.id || activePackages[0]?.id || ROBUX_PACKAGES[2].id
-  );
+  const [selectedPkgId, setSelectedPkgId] = useState(null);
   const [customAmount, setCustomAmount] = useState('');
   const [paymentId, setPaymentId] = useState(
     activePaymentChannels[0]?.id || PAYMENT_METHODS[0].id
@@ -72,26 +70,27 @@ export default function HomePage() {
     activeDeliveryMethods.find((m) => m.id === methodId) ||
     activeDeliveryMethods[0] ||
     DELIVERY_METHODS[0];
-  const selectedPkg =
-    activePackages.find((p) => p.id === selectedPkgId) ||
-    activePackages[0] ||
-    ROBUX_PACKAGES[2];
+  const selectedPkg = activePackages.find((p) => p.id === selectedPkgId) || null;
   const selectedPayment =
     activePaymentChannels.find((p) => p.id === paymentId) ||
     activePaymentChannels[0] ||
     PAYMENT_METHODS[0];
 
   const isCustom = customAmount !== '' && Number(customAmount) >= 50;
-  const activeAmount = isCustom ? Number(customAmount) : selectedPkg.amount;
+  const activeAmount = isCustom ? Number(customAmount) : selectedPkg ? selectedPkg.amount : 0;
   const methodRate = selectedMethod.ratePerRobux || 135;
   const subtotal = activeAmount * methodRate;
   const ppn = Math.round(subtotal * 0.12);
-  const gatewayFee = calculatePaymentFee(subtotal, selectedPayment);
+  const gatewayFee = activeAmount > 0 ? calculatePaymentFee(subtotal, selectedPayment) : 0;
   const totalBayar = subtotal + ppn + gatewayFee;
   const gamepassGross = Math.ceil(activeAmount / 0.7);
 
-  const handleOrderSubmit = (e) => {
+  const handleOrderSubmit = async (e) => {
     e.preventDefault();
+    if (activeAmount < 50) {
+      setError('Mohon pilih paket Robux atau masukkan nominal kustom (min. 50 R$).');
+      return;
+    }
     if (!username.trim()) {
       setError('Mohon isi Username Roblox Anda.');
       return;
@@ -106,7 +105,7 @@ export default function HomePage() {
     }
 
     setError('');
-    const newOrder = createOrder({
+    const res = await createOrder({
       username: username.trim(),
       methodId: selectedMethod.id,
       methodName: selectedMethod.name,
@@ -122,7 +121,11 @@ export default function HomePage() {
       contact: contact.trim() || '-',
     });
 
-    navigate(`/invoice/${newOrder.id}`);
+    if (!res.ok) {
+      setError(res.message);
+      return;
+    }
+    navigate(`/invoice/${res.order.id}`);
   };
 
   return (

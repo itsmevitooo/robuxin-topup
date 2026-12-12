@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CreditCard, Bell, Shield, Users, BarChart3 } from 'lucide-react';
+import { CreditCard, Bell, Shield, Users, BarChart3, Trash2 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatIDR } from '../../data/mockData';
 
@@ -10,9 +10,11 @@ export default function AdminSettingsPage() {
     updatePaymentChannel,
     uploadPaymentQr,
     addAdminRole,
+    deleteAdminRole,
     orders,
     adminUser,
   } = useStore();
+  const [roleTab, setRoleTab] = useState('all');
   const [timeoutMin, setTimeoutMin] = useState(adminSettings.invoiceTimeoutMinutes);
   const [savedNotice, setSavedNotice] = useState('');
   const [pendingQrFiles, setPendingQrFiles] = useState({});
@@ -277,34 +279,65 @@ export default function AdminSettingsPage() {
             <h6 className="mb-0 fw-bold">Manajemen Role Admin</h6>
           </div>
           <div className="card-body">
+            <div className="btn-group btn-group-sm mb-3">
+              {['all', 'Owner', 'Admin'].map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  className={`btn ${roleTab === tab ? 'btn-primary' : 'btn-outline-primary'}`}
+                  onClick={() => setRoleTab(tab)}
+                >
+                  {tab === 'all' ? 'Semua' : tab}
+                </button>
+              ))}
+            </div>
+
             <table className="table table-sm align-middle mb-3">
               <thead className="table-light">
                 <tr>
-                  <th>Nama</th>
+                  <th>Nama &amp; Username</th>
                   <th>Role</th>
-                  <th>Status</th>
+                  <th className="text-end">Aksi</th>
                 </tr>
               </thead>
               <tbody>
-                {adminSettings.adminRoles.map((a) => (
-                  <tr key={a.id}>
-                    <td>
-                      <div className="fw-semibold small">{a.name}</div>
-                      <small className="text-muted">{a.email}</small>
-                    </td>
-                    <td>
-                      <span className="badge bg-primary-subtle text-primary">{a.role}</span>
-                    </td>
-                    <td>
-                      <span className="badge bg-success-subtle text-success">Aktif</span>
-                    </td>
-                  </tr>
-                ))}
+                {adminSettings.adminRoles
+                  .filter((a) => roleTab === 'all' || a.role === roleTab)
+                  .map((a) => (
+                    <tr key={a.id}>
+                      <td>
+                        <div className="fw-semibold small">{a.name}</div>
+                        <small className="text-muted">@{a.username || a.email}</small>
+                      </td>
+                      <td>
+                        <span
+                          className={`badge ${
+                            a.role === 'Owner'
+                              ? 'bg-primary text-white'
+                              : 'bg-primary-subtle text-primary'
+                          }`}
+                        >
+                          {a.role}
+                        </span>
+                      </td>
+                      <td className="text-end">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-danger"
+                          onClick={() => deleteAdminRole(a.id)}
+                          disabled={a.username === adminUser?.username}
+                          title="Hapus user"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
               </tbody>
             </table>
 
             <form onSubmit={handleAddRole} className="row g-2 mb-3">
-              <div className="col-md-4">
+              <div className="col-md-3">
                 <input
                   type="text"
                   className="form-control form-control-sm"
@@ -321,9 +354,10 @@ export default function AdminSettingsPage() {
                   placeholder="Username"
                   value={newRoleForm.username}
                   onChange={(e) => setNewRoleForm({ ...newRoleForm, username: e.target.value })}
+                  required
                 />
               </div>
-              <div className="col-md-3">
+              <div className="col-md-2">
                 <input
                   type="password"
                   className="form-control form-control-sm"
@@ -332,6 +366,16 @@ export default function AdminSettingsPage() {
                   onChange={(e) => setNewRoleForm({ ...newRoleForm, password: e.target.value })}
                   required
                 />
+              </div>
+              <div className="col-md-2">
+                <select
+                  className="form-select form-select-sm"
+                  value={newRoleForm.role}
+                  onChange={(e) => setNewRoleForm({ ...newRoleForm, role: e.target.value })}
+                >
+                  <option value="Admin">Admin</option>
+                  <option value="Owner">Owner</option>
+                </select>
               </div>
               <div className="col-md-2">
                 <button type="submit" className="btn btn-primary btn-sm w-100">

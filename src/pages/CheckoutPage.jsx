@@ -66,7 +66,7 @@ export default function CheckoutPage() {
     }
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!username.trim()) {
       setFormError('Username Roblox wajib diisi.');
@@ -85,7 +85,7 @@ export default function CheckoutPage() {
       return;
     }
 
-    const newOrder = createOrder({
+    const res = await createOrder({
       username: username.trim(),
       methodId: method.id,
       methodName: method.name,
@@ -101,7 +101,11 @@ export default function CheckoutPage() {
       contact: normalizePhone(contact) || contact.trim(),
     });
 
-    navigate(`/invoice/${newOrder.id}`);
+    if (!res.ok) {
+      setFormError(res.message);
+      return;
+    }
+    navigate(`/invoice/${res.order.id}`);
   };
 
   return (

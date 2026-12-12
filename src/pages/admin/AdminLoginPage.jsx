@@ -28,9 +28,9 @@ export default function AdminLoginPage() {
     }
   }, [adminUser, navigate]);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    const res = loginAdmin(username, password);
+    const res = await loginAdmin(username, password);
     if (!res.ok) {
       setError(res.message);
       return;
@@ -66,7 +66,7 @@ export default function AdminLoginPage() {
               <input
                 type="text"
                 className="form-control"
-                placeholder="owner atau admin"
+                placeholder="Masukkan username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required

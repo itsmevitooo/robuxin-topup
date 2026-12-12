@@ -15,16 +15,20 @@ const allowedOrigins = (process.env.CLIENT_ORIGIN || 'http://localhost:5173,http
   .map((o) => o.trim())
   .filter(Boolean);
 
+const corsOptions = {
+  origin: allowedOrigins,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-role'],
+};
+
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
-  cors: {
-    origin: allowedOrigins,
-    methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-  },
+  cors: corsOptions,
 });
 
-app.use(cors({ origin: allowedOrigins }));
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 app.use(express.json());
 
 const qrUploadDir = path.resolve('uploads/qr');
@@ -87,17 +91,23 @@ app.get('/api/reviews/public', async (_req, res) => {
 // 2. Submit new review (validated against orders & prevent duplicate per invoice)
 app.post('/api/reviews', async (req, res) => {
   const { invoice_code, rating, comment, masked_name } = req.body;
-  if (!invoice_code || !rating || !comment) {
-    return res.status(400).json({ message: 'Kode invoice, rating, dan komentar wajib diisi.' });
+  const numRating = Number(rating);
+  if (!invoice_code || !comment || !Number.isInteger(numRating) || numRating < 1 || numRating > 5) {
+    return res.status(400).json({ message: 'Kode invoice, rating (1-5), dan komentar wajib diisi.' });
   }
 
   try {
     const [orders] = await pool.query(
-      'SELECT invoice_code, roblox_username FROM orders WHERE invoice_code = ?',
+      'SELECT invoice_code, roblox_username, status FROM orders WHERE invoice_code = ?',
       [invoice_code.trim()]
     );
     if (orders.length === 0) {
       return res.status(404).json({ message: 'Kode invoice tidak ditemukan dalam data pesanan.' });
+    }
+    if (orders[0].status !== 'completed') {
+      return res.status(400).json({
+        message: 'Ulasan hanya dapat diberikan setelah pesanan selesai diproses.',
+      });
     }
 
     const [existing] = await pool.query(
@@ -234,6 +244,16 @@ app.post(
 app.post('/api/checkout', async (req, res) => {
   const { invoice_code, roblox_username, whatsapp_number, method_name, robux_amount, subtotal, payment_method_id } =
     req.body;
+  if (
+    !invoice_code ||
+    !roblox_username ||
+    !method_name ||
+    !payment_method_id ||
+    Number(robux_amount) <= 0 ||
+    Number(subtotal) <= 0
+  ) {
+    return res.status(400).json({ message: 'Data checkout tidak lengkap atau nominal tidak valid.' });
+  }
   try {
     const [pmRows] = await pool.query('SELECT * FROM payment_methods WHERE id = ?', [
       payment_method_id,
@@ -248,32 +268,39 @@ app.post('/api/checkout', async (req, res) => {
     const totalIdr = Math.round(Number(subtotal) + adminFee);
 
     await pool.query(
-      `INSERT INTO orders (invoice_code, roblox_username, whatsapp_number, method_name, robux_amount, admin_fee, total_idr, account_number, account_holder, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting_payment')`,
+      `INSERT INTO orders (invoice_code, roblox_username, whatsapp_number, method_name, robux_amount, total_idr, status)
+       VALUES (?, ?, ?, ?, ?, ?, 'waiting_payment')`,
       [
-        invoice_code,
-        roblox_username,
-        whatsapp_number,
+        invoice_code.trim(),
+        roblox_username.trim(),
+        whatsapp_number ? String(whatsapp_number).trim() : '',
         method_name,
-        robux_amount,
-        adminFee,
+        Number(robux_amount),
         totalIdr,
-        pm.account_number,
-        pm.account_holder,
       ]
     );
 
     res.status(201).json({
-      invoice_code,
+      invoice_code: invoice_code.trim(),
       admin_fee: adminFee,
       total_idr: totalIdr,
-      account_number: pm.account_number,
-      account_holder: pm.account_holder,
-      qr_image_url: pm.qr_image_url,
-      instruction: pm.instruction,
+      account_number: pm.account_number || '',
+      account_holder: pm.account_holder || '',
+      qr_image_url: pm.qr_image_url || '',
+      instruction: pm.instruction || '',
     });
   } catch (err) {
-    res.status(500).json({ message: 'Gagal membuat transaksi checkout', error: err.message });
+    console.error('[Checkout Error]', err.code, err.message);
+    if (err.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({
+        message: 'Kode invoice sudah digunakan. Silakan coba lagi.',
+        code: err.code,
+      });
+    }
+    res.status(500).json({
+      message: err.message || 'Gagal membuat transaksi checkout',
+      code: err.code || 'INTERNAL_ERROR',
+    });
   }
 });
 
@@ -458,7 +485,157 @@ app.patch('/api/admin/delivery-methods/:id', requireAdminRole, async (req, res) 
   }
 });
 
+// 12. Admin Auth & Users (Owner / Admin)
+app.post('/api/admin/login', async (req, res) => {
+  const { username, password } = req.body;
+  if (!username || !password) {
+    return res.status(400).json({ message: 'Username dan password wajib diisi.' });
+  }
+  try {
+    const [rows] = await pool.query(
+      'SELECT id, username, full_name, role, active FROM users WHERE username = ? AND password_hash = ? AND active = TRUE',
+      [username.trim(), password]
+    );
+    if (rows.length === 0) {
+      return res.status(401).json({ message: 'Username atau password salah.' });
+    }
+    const u = rows[0];
+    res.json({ user: { id: u.id, username: u.username, name: u.full_name, role: u.role } });
+  } catch (err) {
+    res.status(500).json({ message: 'Gagal login admin', error: err.message });
+  }
+});
+
+app.get('/api/admin/users', requireAdminRole, async (_req, res) => {
+  if (_req.adminRole !== 'Owner') {
+    return res.status(403).json({ message: 'Hanya Owner yang dapat melihat daftar user.' });
+  }
+  try {
+    const [rows] = await pool.query('SELECT id, username, full_name, role, active, created_at FROM users ORDER BY id ASC');
+    res.json({ users: rows });
+  } catch (err) {
+    res.status(500).json({ message: 'Gagal mengambil daftar user', error: err.message });
+  }
+});
+
+app.post('/api/admin/users', requireAdminRole, async (req, res) => {
+  if (req.adminRole !== 'Owner') {
+    return res.status(403).json({ message: 'Hanya Owner yang dapat menambah user.' });
+  }
+  const { username, password, full_name, role } = req.body;
+  if (!username || !password || !full_name || !['Owner', 'Admin'].includes(role)) {
+    return res.status(400).json({ message: 'Data user tidak valid. Role harus Owner atau Admin.' });
+  }
+  try {
+    const [existing] = await pool.query('SELECT id FROM users WHERE username = ?', [
+      username.trim(),
+    ]);
+    if (existing.length > 0) {
+      return res.status(409).json({ message: 'Username sudah terdaftar.' });
+    }
+    const [result] = await pool.query(
+      'INSERT INTO users (username, password_hash, full_name, role, active) VALUES (?, ?, ?, ?, TRUE)',
+      [username.trim(), password, full_name.trim(), role]
+    );
+    res.status(201).json({ id: result.insertId, message: 'User berhasil ditambahkan ke database.' });
+  } catch (err) {
+    res.status(500).json({ message: 'Gagal menambah user', error: err.message });
+  }
+});
+
+// 13. Admin Orders List & Support Contact Settings
+app.get('/api/admin/orders', requireAdminRole, async (_req, res) => {
+  try {
+    const [rows] = await pool.query('SELECT * FROM orders ORDER BY created_at DESC');
+    res.json({ orders: rows });
+  } catch (err) {
+    res.status(500).json({ message: 'Gagal mengambil daftar pesanan', error: err.message });
+  }
+});
+
+app.get('/api/settings/contact', async (_req, res) => {
+  try {
+    const [rows] = await pool.query(
+      "SELECT whatsapp, email, hours FROM site_settings WHERE setting_key = 'support_contact'"
+    );
+    res.json({ supportContact: rows[0] || null });
+  } catch (err) {
+    res.status(500).json({ message: 'Gagal mengambil pengaturan kontak', error: err.message });
+  }
+});
+
+app.patch('/api/admin/settings/contact', requireAdminRole, async (req, res) => {
+  const { whatsapp, email, hours } = req.body;
+  try {
+    await pool.query(
+      `INSERT INTO site_settings (setting_key, whatsapp, email, hours)
+       VALUES ('support_contact', ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         whatsapp = COALESCE(VALUES(whatsapp), whatsapp),
+         email = COALESCE(VALUES(email), email),
+         hours = COALESCE(VALUES(hours), hours)`,
+      [whatsapp || '', email || '', hours || '']
+    );
+    res.json({ message: 'Pengaturan kontak & jam operasional diperbarui.' });
+  } catch (err) {
+    res.status(500).json({ message: 'Gagal memperbarui pengaturan kontak', error: err.message });
+  }
+});
+
+app.delete('/api/admin/users/:id', requireAdminRole, async (req, res) => {
+  if (req.adminRole !== 'Owner') {
+    return res.status(403).json({ message: 'Hanya Owner yang dapat menghapus user.' });
+  }
+  try {
+    await pool.query('DELETE FROM users WHERE id = ?', [req.params.id]);
+    res.json({ message: 'User berhasil dihapus dari database.' });
+  } catch (err) {
+    res.status(500).json({ message: 'Gagal menghapus user', error: err.message });
+  }
+});
+
 const PORT = process.env.PORT || 4000;
-server.listen(PORT, () => {
-  console.log(`robuxin Backend running on http://localhost:${PORT}`);
+
+async function ensureTables() {
+  try {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS delivery_methods (
+        id VARCHAR(32) PRIMARY KEY,
+        name VARCHAR(100) NOT NULL,
+        rate_per_robux INT NOT NULL DEFAULT 135,
+        eta VARCHAR(100) NOT NULL,
+        tax_note VARCHAR(255) NOT NULL,
+        short_desc TEXT,
+        active BOOLEAN DEFAULT TRUE,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      )
+    `);
+    await pool.query(`
+      INSERT IGNORE INTO delivery_methods (id, name, rate_per_robux, eta, tax_note, short_desc, active)
+      VALUES
+        ('gamepass', 'Via Gamepass', 135, '5–7 Hari Pending Roblox', 'Pajak Roblox 30% (atur harga sesuai panduan)', 'Buat Gamepass di game/place Anda, lalu kirimkan tautannya. Aman tanpa perlu login akun.', TRUE),
+        ('gift', 'Via Gift', 145, 'Instan (5–15 Menit)', 'Tanpa potongan pajak (0%)', 'Pengiriman langsung via Gift item/gamepass instan tanpa masa pending.', TRUE)
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS site_settings (
+        setting_key VARCHAR(50) PRIMARY KEY,
+        whatsapp VARCHAR(64) NOT NULL,
+        email VARCHAR(100) NOT NULL,
+        hours VARCHAR(100) NOT NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      )
+    `);
+    await pool.query(`
+      INSERT IGNORE INTO site_settings (setting_key, whatsapp, email, hours)
+      VALUES ('support_contact', '+62 812-3456-7890', 'support@robuxin.id', '08.00 – 23.00 WIB')
+    `);
+  } catch (err) {
+    console.error('[DB Init Error]', err.message);
+  }
+}
+
+ensureTables().then(() => {
+  server.listen(PORT, () => {
+    console.log(`Robuxin Backend running on http://localhost:${PORT}`);
+  });
 });
