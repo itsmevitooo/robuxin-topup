@@ -315,6 +315,11 @@ export function StoreProvider({ children }) {
         );
       }
     });
+    socket.on('orders:deleted', (payload) => {
+      if (payload?.invoice_code) {
+        setOrders((prev) => prev.filter((o) => o.id !== payload.invoice_code));
+      }
+    });
     socket.on('packages:updated', (payload) => {
       if (payload?.packages) {
         setPackages(
@@ -345,6 +350,118 @@ export function StoreProvider({ children }) {
         );
       }
     });
+    const syncAllData = async () => {
+    try {
+      const [pkgRes, dmRes, pmRes, revRes, contactRes] = await Promise.all([
+        fetch(`${API_URL}/api/packages`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch(`${API_URL}/api/delivery-methods`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch(`${API_URL}/api/payment-methods`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch(`${API_URL}/api/reviews/public`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch(`${API_URL}/api/settings/contact`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      ]);
+
+      if (pkgRes?.packages) {
+        setPackages(
+          pkgRes.packages.map((p) => ({
+            id: p.id,
+            amount: Number(p.amount),
+            price: Number(p.price),
+            costPrice: Number(p.cost_price || 0),
+            discountPercent: Number(p.discount_percent || 0),
+            active: Boolean(p.active),
+          }))
+        );
+      }
+      if (dmRes?.deliveryMethods) {
+        setDeliveryMethods(
+          dmRes.deliveryMethods.map((m) => ({
+            id: m.id,
+            name: m.name,
+            ratePerRobux: Number(m.rate_per_robux),
+            eta: m.eta,
+            taxNote: m.tax_note,
+            shortDesc: m.short_desc,
+            requiresGamepass: m.id === 'gamepass',
+            active: Boolean(m.active),
+          }))
+        );
+      }
+      if (pmRes?.paymentMethods) {
+        setAdminSettings((prev) => ({
+          ...prev,
+          paymentChannels: pmRes.paymentMethods.map((pm) => ({
+            id: pm.id,
+            code: pm.code,
+            name: pm.name,
+            type: pm.type,
+            accountNumber: pm.account_number || '',
+            accountHolder: pm.account_holder || '',
+            feeType: pm.fee_type || 'fixed',
+            feeValue: Number(pm.fee_value || 0),
+            fee: Number(pm.fee_value || 0),
+            qrImageUrl: pm.qr_image_url
+              ? pm.qr_image_url.startsWith('http')
+                ? pm.qr_image_url
+                : `${API_URL}${pm.qr_image_url}`
+              : '',
+            instruction: pm.instruction || '',
+            active: Boolean(pm.active),
+          })),
+        }));
+      }
+      if (revRes?.reviews && !adminUser) {
+        setReviews(revRes.reviews.map((r) => ({ ...r, moderation_status: 'published' })));
+      }
+      if (contactRes?.supportContact) {
+        setAdminSettings((prev) => ({ ...prev, supportContact: contactRes.supportContact }));
+      }
+
+      if (adminUser) {
+        const headers = { 'x-admin-role': adminUser.role };
+        const [ordRes, admRevRes, vouRes] = await Promise.all([
+          fetch(`${API_URL}/api/admin/orders`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+          fetch(`${API_URL}/api/admin/reviews`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+          fetch(`${API_URL}/api/admin/vouchers`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        ]);
+        if (ordRes?.orders) {
+          setOrders(
+            ordRes.orders.map((o) => ({
+              id: o.invoice_code,
+              createdAt: o.created_at,
+              username: o.roblox_username,
+              contact: o.whatsapp_number,
+              methodName: o.method_name,
+              robuxAmount: Number(o.robux_amount),
+              total: Number(o.total_idr),
+              subtotal: Number(o.total_idr),
+              gatewayFee: 0,
+              discount: 0,
+              status: o.status,
+              paymentMethod: o.method_name,
+            }))
+          );
+        }
+        if (admRevRes?.reviews) {
+          setReviews(admRevRes.reviews);
+        }
+        if (vouRes?.vouchers) {
+          setVouchers(
+            vouRes.vouchers.map((v) => ({
+              id: v.id,
+              code: v.code,
+              discount: Number(v.discount_value),
+              minPurchase: Number(v.min_purchase || 0),
+              active: Boolean(v.active),
+              usageCount: Number(v.used_count || 0),
+            }))
+          );
+        }
+      }
+    } catch {
+      // Ignore network errors
+    }
+  };
+
     return () => socket.disconnect();
   }, []);
 
@@ -357,6 +474,18 @@ export function StoreProvider({ children }) {
       return null;
     }
   });
+
+  useEffect(() => {
+    if (!adminUser) return;
+    syncAllData();
+    const interval = setInterval(syncAllData, 8000);
+    const onFocus = () => syncAllData();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [adminUser]);
 
   const [buyerPhone, setBuyerPhone] = useState(() => {
     try {
@@ -622,6 +751,7 @@ export function StoreProvider({ children }) {
           robux_amount: payload.robuxAmount,
           subtotal: payload.subtotal,
           payment_method_id: payload.paymentMethodId || selectedChannel?.id || 'qris',
+          voucher_code: payload.voucherCode || null,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -781,25 +911,98 @@ export function StoreProvider({ children }) {
     }).catch(() => {});
   };
 
-  const addVoucher = (code, discount) => {
+  const addVoucher = async (code, discount, minPurchase = 0) => {
+    const cleanCode = code.trim().toUpperCase();
+    try {
+      const res = await fetch(`${API_URL}/api/admin/vouchers`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-role': adminUser?.role || 'Owner',
+        },
+        body: JSON.stringify({
+          code: cleanCode,
+          discount_type: 'fixed',
+          discount_value: Number(discount),
+          min_purchase: Number(minPurchase || 0),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setVouchers((prev) => [
+          {
+            id: data.id || `v-${Date.now()}`,
+            code: cleanCode,
+            discount: Number(discount),
+            minPurchase: Number(minPurchase || 0),
+            active: true,
+            usageCount: 0,
+          },
+          ...prev,
+        ]);
+        return { ok: true };
+      }
+      if (res.status === 409 || res.status === 400) {
+        return { ok: false, message: data.message };
+      }
+    } catch {
+      // Fallback local
+    }
     setVouchers((prev) => [
       ...prev,
       {
         id: `v-${Date.now()}`,
-        code: code.trim().toUpperCase(),
+        code: cleanCode,
         discount: Number(discount),
+        minPurchase: Number(minPurchase || 0),
         active: true,
         usageCount: 0,
       },
     ]);
+    return { ok: true };
   };
 
   const toggleVoucher = (id) => {
-    setVouchers((prev) => prev.map((v) => (v.id === id ? { ...v, active: !v.active } : v)));
+    const target = vouchers.find((v) => v.id === id);
+    const nextActive = target ? !target.active : true;
+    setVouchers((prev) => prev.map((v) => (v.id === id ? { ...v, active: nextActive } : v)));
+    fetch(`${API_URL}/api/admin/vouchers/${id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-role': adminUser?.role || 'Owner',
+      },
+      body: JSON.stringify({ active: nextActive }),
+    }).catch(() => {});
   };
 
   const deleteVoucher = (id) => {
     setVouchers((prev) => prev.filter((v) => v.id !== id));
+    fetch(`${API_URL}/api/admin/vouchers/${id}`, {
+      method: 'DELETE',
+      headers: { 'x-admin-role': adminUser?.role || 'Owner' },
+    }).catch(() => {});
+  };
+
+  const validateVoucher = async (code, subtotal) => {
+    const cleanCode = code.trim().toUpperCase();
+    if (!cleanCode) return { ok: false, message: 'Masukkan kode voucher.' };
+    try {
+      const res = await fetch(`${API_URL}/api/vouchers/validate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: cleanCode, subtotal: Number(subtotal) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.valid) {
+        return { ok: true, code: data.code, discount: data.discount_amount };
+      }
+      return { ok: false, message: data.message || 'Kode voucher tidak valid.' };
+    } catch {
+      const localV = vouchers.find((v) => v.code === cleanCode && v.active);
+      if (!localV) return { ok: false, message: 'Kode voucher tidak ditemukan atau nonaktif.' };
+      return { ok: true, code: localV.code, discount: Math.min(localV.discount, subtotal) };
+    }
   };
 
   const updateAdminSettings = (partial) => {
@@ -916,6 +1119,130 @@ export function StoreProvider({ children }) {
     setSavedUsernames((prev) => prev.filter((u) => u.id !== id));
   };
 
+  const syncAllData = async () => {
+    try {
+      const [pkgRes, dmRes, pmRes, revRes, contactRes] = await Promise.all([
+        fetch(`${API_URL}/api/packages`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch(`${API_URL}/api/delivery-methods`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch(`${API_URL}/api/payment-methods`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch(`${API_URL}/api/reviews/public`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch(`${API_URL}/api/settings/contact`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      ]);
+
+      if (pkgRes?.packages) {
+        setPackages(
+          pkgRes.packages.map((p) => ({
+            id: p.id,
+            amount: Number(p.amount),
+            price: Number(p.price),
+            costPrice: Number(p.cost_price || 0),
+            discountPercent: Number(p.discount_percent || 0),
+            active: Boolean(p.active),
+          }))
+        );
+      }
+      if (dmRes?.deliveryMethods) {
+        setDeliveryMethods(
+          dmRes.deliveryMethods.map((m) => ({
+            id: m.id,
+            name: m.name,
+            ratePerRobux: Number(m.rate_per_robux),
+            eta: m.eta,
+            taxNote: m.tax_note,
+            shortDesc: m.short_desc,
+            requiresGamepass: m.id === 'gamepass',
+            active: Boolean(m.active),
+          }))
+        );
+      }
+      if (pmRes?.paymentMethods) {
+        setAdminSettings((prev) => ({
+          ...prev,
+          paymentChannels: pmRes.paymentMethods.map((pm) => ({
+            id: pm.id,
+            code: pm.code,
+            name: pm.name,
+            type: pm.type,
+            accountNumber: pm.account_number || '',
+            accountHolder: pm.account_holder || '',
+            feeType: pm.fee_type || 'fixed',
+            feeValue: Number(pm.fee_value || 0),
+            fee: Number(pm.fee_value || 0),
+            qrImageUrl: pm.qr_image_url
+              ? pm.qr_image_url.startsWith('http')
+                ? pm.qr_image_url
+                : `${API_URL}${pm.qr_image_url}`
+              : '',
+            instruction: pm.instruction || '',
+            active: Boolean(pm.active),
+          })),
+        }));
+      }
+      if (revRes?.reviews && !adminUser) {
+        setReviews(revRes.reviews.map((r) => ({ ...r, moderation_status: 'published' })));
+      }
+      if (contactRes?.supportContact) {
+        setAdminSettings((prev) => ({ ...prev, supportContact: contactRes.supportContact }));
+      }
+
+      if (adminUser) {
+        const headers = { 'x-admin-role': adminUser.role };
+        const [ordRes, admRevRes, vouRes] = await Promise.all([
+          fetch(`${API_URL}/api/admin/orders`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+          fetch(`${API_URL}/api/admin/reviews`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+          fetch(`${API_URL}/api/admin/vouchers`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        ]);
+        if (ordRes?.orders) {
+          setOrders(
+            ordRes.orders.map((o) => ({
+              id: o.invoice_code,
+              createdAt: o.created_at,
+              username: o.roblox_username,
+              contact: o.whatsapp_number,
+              methodName: o.method_name,
+              robuxAmount: Number(o.robux_amount),
+              total: Number(o.total_idr),
+              subtotal: Number(o.total_idr),
+              gatewayFee: 0,
+              discount: 0,
+              status: o.status,
+              paymentMethod: o.method_name,
+            }))
+          );
+        }
+        if (admRevRes?.reviews) {
+          setReviews(admRevRes.reviews);
+        }
+        if (vouRes?.vouchers) {
+          setVouchers(
+            vouRes.vouchers.map((v) => ({
+              id: v.id,
+              code: v.code,
+              discount: Number(v.discount_value),
+              minPurchase: Number(v.min_purchase || 0),
+              active: Boolean(v.active),
+              usageCount: Number(v.used_count || 0),
+            }))
+          );
+        }
+      }
+    } catch {
+      // Ignore network errors
+    }
+  };
+
+  useEffect(() => {
+    if (!adminUser) return;
+    syncAllData();
+    const interval = setInterval(syncAllData, 8000);
+    const onFocus = () => syncAllData();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [adminUser]);
+
   return (
     <StoreContext.Provider
       value={{
@@ -937,6 +1264,7 @@ export function StoreProvider({ children }) {
         addVoucher,
         toggleVoucher,
         deleteVoucher,
+        validateVoucher,
         updateAdminSettings,
         deliveryMethods,
         updateDeliveryMethod,

@@ -12,6 +12,7 @@ import {
   Link2,
   KeyRound,
   AlertCircle,
+  Tag,
 } from 'lucide-react';
 import {
   STORE_STATS,
@@ -21,6 +22,7 @@ import {
   formatIDR,
 } from '../data/mockData';
 import { useStore } from '../context/StoreContext';
+import { calculateOrderTotals } from '../utils/pricing';
 import ReviewForm from '../components/ReviewForm';
 
 const METHOD_ICONS = {
@@ -39,6 +41,7 @@ export default function HomePage() {
     calculatePaymentFee,
     packages,
     deliveryMethods,
+    validateVoucher,
   } = useStore();
   const activePaymentChannels = adminSettings.paymentChannels.filter((c) => c.active);
   const activePackages = packages.filter((p) => p.active);
@@ -64,6 +67,9 @@ export default function HomePage() {
   const [gamepassUrl, setGamepassUrl] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [contact, setContact] = useState('');
+  const [promoInput, setPromoInput] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState(null);
+  const [promoError, setPromoError] = useState('');
   const [error, setError] = useState('');
 
   const selectedMethod =
@@ -79,11 +85,33 @@ export default function HomePage() {
   const isCustom = customAmount !== '' && Number(customAmount) >= 50;
   const activeAmount = isCustom ? Number(customAmount) : selectedPkg ? selectedPkg.amount : 0;
   const methodRate = selectedMethod.ratePerRobux || 135;
-  const subtotal = activeAmount * methodRate;
-  const ppn = Math.round(subtotal * 0.12);
-  const gatewayFee = activeAmount > 0 ? calculatePaymentFee(subtotal, selectedPayment) : 0;
-  const totalBayar = subtotal + ppn + gatewayFee;
+  const rawSubtotal = activeAmount * methodRate;
+  const totals =
+    activeAmount > 0
+      ? calculateOrderTotals({
+          subtotal: rawSubtotal,
+          discount: appliedPromo?.discount || 0,
+          feeType: selectedPayment?.feeType || 'fixed',
+          feeValue: selectedPayment?.feeValue ?? selectedPayment?.fee ?? 0,
+        })
+      : { subtotal: 0, ppn: 0, adminFee: 0, discount: 0, total: 0 };
+  const { subtotal, ppn, adminFee: gatewayFee, discount, total: totalBayar } = totals;
   const gamepassGross = Math.ceil(activeAmount / 0.7);
+
+  const handleApplyPromo = async () => {
+    if (activeAmount < 50) {
+      setPromoError('Pilih nominal Robux terlebih dahulu.');
+      return;
+    }
+    const res = await validateVoucher(promoInput, rawSubtotal);
+    if (res.ok) {
+      setAppliedPromo({ code: res.code, discount: res.discount });
+      setPromoError('');
+    } else {
+      setAppliedPromo(null);
+      setPromoError(res.message || 'Kode voucher tidak valid.');
+    }
+  };
 
   const handleOrderSubmit = async (e) => {
     e.preventDefault();
@@ -114,7 +142,8 @@ export default function HomePage() {
       subtotal,
       ppn,
       gatewayFee,
-      discount: 0,
+      discount,
+      voucherCode: appliedPromo?.code || null,
       total: totalBayar,
       paymentMethodId: selectedPayment.id,
       paymentMethod: selectedPayment.name,
@@ -447,6 +476,34 @@ export default function HomePage() {
               <div className="card" style={{ padding: 28, position: 'sticky', top: 92 }}>
                 <h3 style={{ fontSize: '1.15rem', marginBottom: 18 }}>Total Pembayaran</h3>
 
+                <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="Kode voucher (cth: RBXBARU)"
+                    value={promoInput}
+                    onChange={(e) => setPromoInput(e.target.value)}
+                    style={{ padding: '10px 12px' }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={handleApplyPromo}
+                  >
+                    <Tag size={14} /> Terapkan
+                  </button>
+                </div>
+                {promoError && (
+                  <div style={{ fontSize: '0.8rem', color: 'var(--danger-text)', marginBottom: 10 }}>
+                    {promoError}
+                  </div>
+                )}
+                {appliedPromo && (
+                  <div style={{ fontSize: '0.82rem', color: 'var(--success-text)', marginBottom: 10 }}>
+                    Voucher {appliedPromo.code} diterapkan (-{formatIDR(appliedPromo.discount)})
+                  </div>
+                )}
+
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: '0.94rem' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span style={{ color: 'var(--text-secondary)' }}>Metode Pengiriman</span>
@@ -470,6 +527,18 @@ export default function HomePage() {
                     </span>
                     <span>{formatIDR(gatewayFee)}</span>
                   </div>
+                  {discount > 0 && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        color: 'var(--success-text)',
+                      }}
+                    >
+                      <span>Diskon Voucher</span>
+                      <span>-{formatIDR(discount)}</span>
+                    </div>
+                  )}
 
                   <hr style={{ border: 'none', borderTop: '1px solid var(--border-subtle)', margin: '4px 0' }} />
 

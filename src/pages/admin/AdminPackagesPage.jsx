@@ -28,7 +28,7 @@ export default function AdminPackagesPage() {
     discountPercent: 0,
   });
 
-  const [newVoucher, setNewVoucher] = useState({ code: '', discount: '' });
+  const [newVoucher, setNewVoucher] = useState({ code: '', discount: '', minPurchase: '' });
   const [stockForm, setStockForm] = useState({
     robuxRate: adminSettings.robuxRate || 135,
     stockAvailable: adminSettings.stockAvailable,
@@ -49,11 +49,11 @@ export default function AdminPackagesPage() {
     setNewPkg({ amount: '', price: '', costPrice: '', discountPercent: 0 });
   };
 
-  const handleAddVoucher = (e) => {
+  const handleAddVoucher = async (e) => {
     e.preventDefault();
     if (!newVoucher.code || !newVoucher.discount) return;
-    addVoucher(newVoucher.code, newVoucher.discount);
-    setNewVoucher({ code: '', discount: '' });
+    await addVoucher(newVoucher.code, newVoucher.discount, newVoucher.minPurchase || 0);
+    setNewVoucher({ code: '', discount: '', minPurchase: '' });
   };
 
   const handleSaveStock = (e) => {
@@ -331,6 +331,9 @@ export default function AdminPackagesPage() {
                     <div className="fw-bold small">{v.code}</div>
                     <div className="text-muted" style={{ fontSize: '0.75rem' }}>
                       Potongan {formatIDR(v.discount)}
+                      {Number(v.minPurchase || 0) > 0
+                        ? ` • Min. ${formatIDR(v.minPurchase)}`
+                        : ''}
                     </div>
                   </div>
                   <div className="d-flex align-items-center gap-2">
@@ -370,6 +373,13 @@ export default function AdminPackagesPage() {
                 placeholder="Potongan Rp"
                 value={newVoucher.discount}
                 onChange={(e) => setNewVoucher({ ...newVoucher, discount: e.target.value })}
+              />
+              <input
+                type="number"
+                className="form-control form-control-sm"
+                placeholder="Minimum Pembelian Rp (opsional)"
+                value={newVoucher.minPurchase}
+                onChange={(e) => setNewVoucher({ ...newVoucher, minPurchase: e.target.value })}
               />
               <button type="submit" className="btn btn-outline-primary btn-sm">
                 <Plus size={14} /> Tambah Voucher

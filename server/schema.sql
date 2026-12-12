@@ -95,6 +95,24 @@ CREATE TABLE IF NOT EXISTS site_settings (
 INSERT IGNORE INTO site_settings (setting_key, whatsapp, email, hours)
 VALUES ('support_contact', '+62 812-3456-7890', 'support@robuxin.id', '08.00 – 23.00 WIB');
 
+CREATE TABLE IF NOT EXISTS discount_vouchers (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  code VARCHAR(50) UNIQUE NOT NULL,
+  discount_type ENUM('fixed', 'percent') NOT NULL DEFAULT 'fixed',
+  discount_value INT NOT NULL,
+  min_purchase INT NOT NULL DEFAULT 0,
+  max_discount INT NULL,
+  quota INT NULL,
+  used_count INT NOT NULL DEFAULT 0,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+INSERT IGNORE INTO discount_vouchers (code, discount_type, discount_value, min_purchase, max_discount, quota, used_count, active)
+VALUES
+  ('RBXBARU', 'fixed', 5000, 0, NULL, NULL, 0, TRUE),
+  ('HEMAT10', 'fixed', 10000, 50000, NULL, NULL, 0, TRUE);
+
 CREATE TABLE IF NOT EXISTS reviews (
   id INT AUTO_INCREMENT PRIMARY KEY,
   invoice_code VARCHAR(50) NOT NULL UNIQUE,

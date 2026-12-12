@@ -1,5 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, Link, Outlet, Navigate, useNavigate } from 'react-router-dom';
+import { io } from 'socket.io-client';
 import bootstrapCssUrl from 'bootstrap/dist/css/bootstrap.min.css?url';
 import {
   LayoutDashboard,
@@ -11,12 +12,23 @@ import {
   ShieldCheck,
   LogOut,
   MessageSquare,
+  RefreshCw,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 
 export default function AdminLayout() {
-  const { adminUser, logoutAdmin } = useStore();
+  const { adminUser, logoutAdmin, syncAllData } = useStore();
   const navigate = useNavigate();
+  const [paymentToast, setPaymentToast] = useState(null);
+
+  useEffect(() => {
+    const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:4000';
+    const socket = io(apiBase, { autoConnect: true, reconnectionAttempts: 2 });
+    socket.on('orders:payment_confirmed', (payload) => {
+      setPaymentToast(payload);
+    });
+    return () => socket.disconnect();
+  }, []);
 
   useEffect(() => {
     const link = document.createElement('link');
@@ -121,12 +133,32 @@ export default function AdminLayout() {
             <h5 className="mb-0 fw-bold text-dark">Panel Administrasi Robuxin</h5>
             <small className="text-muted">Kelola transaksi, paket Robux, stok, dan keamanan sistem</small>
           </div>
-          <span className="badge bg-primary-subtle text-primary px-3 py-2 rounded-pill">
-            Sistem Online
-          </span>
+          <div className="d-flex align-items-center gap-2">
+            <button
+              type="button"
+              onClick={syncAllData}
+              className="btn btn-outline-primary btn-sm d-flex align-items-center gap-1"
+            >
+              <RefreshCw size={14} /> Sinkronkan Data
+            </button>
+            <span className="badge bg-primary-subtle text-primary px-3 py-2 rounded-pill">
+              Sistem Online
+            </span>
+          </div>
         </header>
 
         <main className="p-4 flex-grow-1">
+          {paymentToast && (
+            <div className="alert alert-info alert-dismissible fade show shadow-sm mb-3" role="alert">
+              <strong>Konfirmasi Pembayaran Baru!</strong> {paymentToast.message}
+              <button
+                type="button"
+                className="btn-close"
+                onClick={() => setPaymentToast(null)}
+                aria-label="Close"
+              />
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

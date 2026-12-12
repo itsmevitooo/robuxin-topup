@@ -16,10 +16,18 @@ import {
 } from '../data/mockData';
 import { useStore } from '../context/StoreContext';
 import { normalizePhone } from '../utils/authHelpers';
+import { calculateOrderTotals } from '../utils/pricing';
 
 export default function CheckoutPage() {
   const navigate = useNavigate();
-  const { draftOrder, savedUsernames, createOrder, adminSettings, calculatePaymentFee } = useStore();
+  const {
+    draftOrder,
+    savedUsernames,
+    createOrder,
+    adminSettings,
+    calculatePaymentFee,
+    validateVoucher,
+  } = useStore();
   const activePaymentChannels = adminSettings.paymentChannels.filter((c) => c.active);
 
   const method =
@@ -46,23 +54,31 @@ export default function CheckoutPage() {
     activePaymentChannels[0] ||
     PAYMENT_METHODS[0];
 
-  const subtotal = draftOrder.subtotal;
-  const ppn = Math.round(subtotal * 0.12);
-  const gatewayFee = calculatePaymentFee(subtotal, selectedPayment);
-  const discount = appliedPromo ? appliedPromo.discount : 0;
-  const total = Math.max(0, subtotal + ppn + gatewayFee - discount);
+  const {
+    subtotal,
+    ppn,
+    adminFee: gatewayFee,
+    discount,
+    total,
+  } = calculateOrderTotals({
+    subtotal: draftOrder.subtotal,
+    discount: appliedPromo ? appliedPromo.discount : 0,
+    feeType: selectedPayment?.feeType || 'fixed',
+    feeValue: selectedPayment?.feeValue ?? selectedPayment?.fee ?? 0,
+  });
 
   const gamepassGross = Math.ceil(draftOrder.robuxAmount / 0.7);
 
-  const handleApplyPromo = () => {
+  const handleApplyPromo = async () => {
     const code = promoInput.trim().toUpperCase();
     if (!code) return;
-    if (PROMO_CODES[code]) {
-      setAppliedPromo({ code, ...PROMO_CODES[code] });
+    const res = await validateVoucher(code, subtotal);
+    if (res.ok) {
+      setAppliedPromo({ code: res.code, discount: res.discount });
       setPromoError('');
     } else {
       setAppliedPromo(null);
-      setPromoError('Kode promo tidak ditemukan. Coba: RBXBARU');
+      setPromoError(res.message || 'Kode promo tidak ditemukan.');
     }
   };
 
@@ -95,6 +111,7 @@ export default function CheckoutPage() {
       ppn,
       gatewayFee,
       discount,
+      voucherCode: appliedPromo?.code || null,
       total,
       paymentMethodId: selectedPayment.id,
       paymentMethod: selectedPayment.name,

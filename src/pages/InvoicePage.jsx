@@ -25,7 +25,39 @@ const STATUS_MAP = {
 export default function InvoicePage() {
   const { id } = useParams();
   const { getOrderById, confirmBuyerPayment } = useStore();
-  const order = getOrderById(id);
+  const localOrder = getOrderById(id);
+  const [remoteOrder, setRemoteOrder] = useState(null);
+  const order = remoteOrder || localOrder;
+
+  useEffect(() => {
+    if (!id) return;
+    const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:4000';
+    fetch(`${apiBase}/api/orders/${id}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.order) {
+          const o = data.order;
+          setRemoteOrder({
+            id: o.invoice_code,
+            username: o.roblox_username,
+            robuxAmount: Number(o.robux_amount),
+            methodName: o.method_name,
+            total: Number(o.total_idr),
+            subtotal: localOrder?.subtotal ?? Number(o.total_idr),
+            ppn: localOrder?.ppn ?? 0,
+            gatewayFee: localOrder?.gatewayFee ?? 0,
+            discount: localOrder?.discount ?? 0,
+            status: o.status,
+            paymentMethod: localOrder?.paymentMethod || o.method_name,
+            accountNumber: localOrder?.accountNumber || o.account_number || '',
+            accountHolder: localOrder?.accountHolder || o.account_holder || '',
+            qrImageUrl: localOrder?.qrImageUrl || '',
+            paymentInstruction: localOrder?.paymentInstruction || '',
+          });
+        }
+      })
+      .catch(() => {});
+  }, [id]);
 
   const [secondsLeft, setSecondsLeft] = useState(3540);
   const [copied, setCopied] = useState(false);
@@ -261,7 +293,12 @@ export default function InvoicePage() {
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => confirmBuyerPayment(order.id)}
+                onClick={async () => {
+                  await confirmBuyerPayment(order.id);
+                  setRemoteOrder((prev) =>
+                    prev ? { ...prev, status: 'waiting_verification' } : prev
+                  );
+                }}
               >
                 <CheckCircle2 size={16} /> Saya Sudah Bayar
               </button>

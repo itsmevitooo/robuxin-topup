@@ -242,8 +242,16 @@ app.post(
 
 // 7. Checkout (Manual Transfer / E-Wallet / QR without Midtrans VA dependency)
 app.post('/api/checkout', async (req, res) => {
-  const { invoice_code, roblox_username, whatsapp_number, method_name, robux_amount, subtotal, payment_method_id } =
-    req.body;
+  const {
+    invoice_code,
+    roblox_username,
+    whatsapp_number,
+    method_name,
+    robux_amount,
+    subtotal,
+    payment_method_id,
+    voucher_code,
+  } = req.body;
   if (
     !invoice_code ||
     !roblox_username ||
@@ -265,7 +273,40 @@ app.post('/api/checkout', async (req, res) => {
       pm.fee_type === 'percent'
         ? Math.round((Number(subtotal) * Number(pm.fee_value)) / 100)
         : Math.round(Number(pm.fee_value));
-    const totalIdr = Math.round(Number(subtotal) + adminFee);
+
+    let discountAmount = 0;
+    let appliedVoucherCode = null;
+    if (voucher_code && String(voucher_code).trim()) {
+      const cleanCode = String(voucher_code).trim().toUpperCase();
+      const [vRows] = await pool.query(
+        'SELECT * FROM discount_vouchers WHERE code = ? AND active = TRUE',
+        [cleanCode]
+      );
+      const v = vRows[0];
+      if (!v) {
+        return res.status(400).json({ message: 'Kode voucher tidak valid atau sudah nonaktif.' });
+      }
+      if (Number(subtotal) < Number(v.min_purchase)) {
+        return res.status(400).json({ message: `Minimal pembelian untuk voucher ${cleanCode} adalah Rp ${v.min_purchase}.` });
+      }
+      if (v.quota !== null && Number(v.used_count) >= Number(v.quota)) {
+        return res.status(400).json({ message: 'Kuota voucher sudah habis.' });
+      }
+      discountAmount =
+        v.discount_type === 'percent'
+          ? Math.round((Number(subtotal) * Number(v.discount_value)) / 100)
+          : Number(v.discount_value);
+      if (v.max_discount !== null && discountAmount > Number(v.max_discount)) {
+        discountAmount = Number(v.max_discount);
+      }
+      if (discountAmount > Number(subtotal)) {
+        discountAmount = Number(subtotal);
+      }
+      appliedVoucherCode = cleanCode;
+    }
+
+    const ppn = Math.round(Number(subtotal) * 0.12);
+    const totalIdr = Math.max(0, Math.round(Number(subtotal) + ppn + adminFee - discountAmount));
 
     await pool.query(
       `INSERT INTO orders (invoice_code, roblox_username, whatsapp_number, method_name, robux_amount, total_idr, status)
@@ -280,9 +321,21 @@ app.post('/api/checkout', async (req, res) => {
       ]
     );
 
+    if (appliedVoucherCode) {
+      await pool.query(
+        'UPDATE discount_vouchers SET used_count = used_count + 1 WHERE code = ?',
+        [appliedVoucherCode]
+      );
+    }
+
+    io.emit('orders:updated', { invoice_code: invoice_code.trim(), status: 'waiting_payment' });
+
     res.status(201).json({
       invoice_code: invoice_code.trim(),
+      subtotal: Number(subtotal),
+      ppn,
       admin_fee: adminFee,
+      discount_amount: discountAmount,
       total_idr: totalIdr,
       account_number: pm.account_number || '',
       account_holder: pm.account_holder || '',
@@ -320,7 +373,19 @@ app.post('/api/orders/:id/confirm-payment', async (req, res) => {
       "UPDATE orders SET status = 'waiting_verification', buyer_confirmed_at = NOW() WHERE invoice_code = ?",
       [req.params.id]
     );
+    const [orderRows] = await pool.query(
+      'SELECT invoice_code, roblox_username, robux_amount, total_idr FROM orders WHERE invoice_code = ?',
+      [req.params.id]
+    );
+    const ord = orderRows[0] || { invoice_code: req.params.id, roblox_username: '-', robux_amount: 0, total_idr: 0 };
     io.emit('orders:updated', { invoice_code: req.params.id, status: 'waiting_verification' });
+    io.emit('orders:payment_confirmed', {
+      invoice_code: ord.invoice_code,
+      username: ord.roblox_username,
+      robux_amount: ord.robux_amount,
+      total_idr: ord.total_idr,
+      message: `Pembeli @${ord.roblox_username} telah mengonfirmasi pembayaran untuk ${ord.invoice_code}.`,
+    });
     res.json({ message: 'Konfirmasi pembayaran dikirim. Menunggu verifikasi Admin.', status: 'waiting_verification' });
   } catch (err) {
     res.status(500).json({ message: 'Gagal mengirim konfirmasi pembayaran', error: err.message });
@@ -553,6 +618,16 @@ app.get('/api/admin/orders', requireAdminRole, async (_req, res) => {
   }
 });
 
+app.delete('/api/admin/orders/:id', requireAdminRole, async (req, res) => {
+  try {
+    await pool.query('DELETE FROM orders WHERE invoice_code = ?', [req.params.id]);
+    io.emit('orders:deleted', { invoice_code: req.params.id });
+    res.json({ message: 'Pesanan berhasil dihapus.' });
+  } catch (err) {
+    res.status(500).json({ message: 'Gagal menghapus pesanan', error: err.message });
+  }
+});
+
 app.get('/api/settings/contact', async (_req, res) => {
   try {
     const [rows] = await pool.query(
@@ -594,6 +669,108 @@ app.delete('/api/admin/users/:id', requireAdminRole, async (req, res) => {
   }
 });
 
+// 14. Discount Vouchers (Public validate + Admin CRUD)
+app.post('/api/vouchers/validate', async (req, res) => {
+  const { code, subtotal } = req.body;
+  if (!code || !String(code).trim()) {
+    return res.status(400).json({ message: 'Kode voucher wajib diisi.' });
+  }
+  const cleanCode = String(code).trim().toUpperCase();
+  try {
+    const [rows] = await pool.query(
+      'SELECT * FROM discount_vouchers WHERE code = ? AND active = TRUE',
+      [cleanCode]
+    );
+    const v = rows[0];
+    if (!v) {
+      return res.status(404).json({ message: 'Kode voucher tidak ditemukan atau tidak aktif.' });
+    }
+    const sub = Number(subtotal || 0);
+    if (sub < Number(v.min_purchase)) {
+      return res.status(400).json({
+        message: `Minimal pembelian untuk voucher ${cleanCode} adalah Rp ${v.min_purchase}.`,
+      });
+    }
+    if (v.quota !== null && Number(v.used_count) >= Number(v.quota)) {
+      return res.status(400).json({ message: 'Kuota voucher sudah habis.' });
+    }
+    let discountAmount =
+      v.discount_type === 'percent'
+        ? Math.round((sub * Number(v.discount_value)) / 100)
+        : Number(v.discount_value);
+    if (v.max_discount !== null && discountAmount > Number(v.max_discount)) {
+      discountAmount = Number(v.max_discount);
+    }
+    if (discountAmount > sub) discountAmount = sub;
+
+    res.json({
+      valid: true,
+      code: cleanCode,
+      discount_amount: discountAmount,
+      final_subtotal: Math.max(0, sub - discountAmount),
+    });
+  } catch (err) {
+    res.status(500).json({ message: 'Gagal memvalidasi voucher', error: err.message });
+  }
+});
+
+app.get('/api/admin/vouchers', requireAdminRole, async (_req, res) => {
+  try {
+    const [rows] = await pool.query('SELECT * FROM discount_vouchers ORDER BY id DESC');
+    res.json({ vouchers: rows });
+  } catch (err) {
+    res.status(500).json({ message: 'Gagal mengambil daftar voucher', error: err.message });
+  }
+});
+
+app.post('/api/admin/vouchers', requireAdminRole, async (req, res) => {
+  const { code, discount_type = 'fixed', discount_value, min_purchase = 0, max_discount = null, quota = null } =
+    req.body;
+  if (!code || !discount_value) {
+    return res.status(400).json({ message: 'Kode dan nominal diskon wajib diisi.' });
+  }
+  const cleanCode = String(code).trim().toUpperCase();
+  try {
+    const [existing] = await pool.query('SELECT id FROM discount_vouchers WHERE code = ?', [cleanCode]);
+    if (existing.length > 0) {
+      return res.status(409).json({ message: `Kode voucher ${cleanCode} sudah terdaftar.` });
+    }
+    const [result] = await pool.query(
+      `INSERT INTO discount_vouchers (code, discount_type, discount_value, min_purchase, max_discount, quota, active)
+       VALUES (?, ?, ?, ?, ?, ?, TRUE)`,
+      [cleanCode, discount_type, Number(discount_value), Number(min_purchase), max_discount, quota]
+    );
+    res.status(201).json({ id: result.insertId, code: cleanCode, message: 'Voucher berhasil ditambahkan.' });
+  } catch (err) {
+    res.status(500).json({ message: 'Gagal menambah voucher', error: err.message });
+  }
+});
+
+app.patch('/api/admin/vouchers/:id', requireAdminRole, async (req, res) => {
+  const { active, discount_value } = req.body;
+  try {
+    await pool.query(
+      `UPDATE discount_vouchers
+       SET active = COALESCE(?, active),
+           discount_value = COALESCE(?, discount_value)
+       WHERE id = ?`,
+      [active, discount_value, req.params.id]
+    );
+    res.json({ message: 'Voucher berhasil diperbarui.' });
+  } catch (err) {
+    res.status(500).json({ message: 'Gagal memperbarui voucher', error: err.message });
+  }
+});
+
+app.delete('/api/admin/vouchers/:id', requireAdminRole, async (req, res) => {
+  try {
+    await pool.query('DELETE FROM discount_vouchers WHERE id = ?', [req.params.id]);
+    res.json({ message: 'Voucher berhasil dihapus.' });
+  } catch (err) {
+    res.status(500).json({ message: 'Gagal menghapus voucher', error: err.message });
+  }
+});
+
 const PORT = process.env.PORT || 4000;
 
 async function ensureTables() {
@@ -629,6 +806,35 @@ async function ensureTables() {
       INSERT IGNORE INTO site_settings (setting_key, whatsapp, email, hours)
       VALUES ('support_contact', '+62 812-3456-7890', 'support@robuxin.id', '08.00 – 23.00 WIB')
     `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS discount_vouchers (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        code VARCHAR(50) UNIQUE NOT NULL,
+        discount_type ENUM('fixed', 'percent') NOT NULL DEFAULT 'fixed',
+        discount_value INT NOT NULL,
+        min_purchase INT NOT NULL DEFAULT 0,
+        max_discount INT NULL,
+        quota INT NULL,
+        used_count INT NOT NULL DEFAULT 0,
+        active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    await pool.query(`
+      INSERT IGNORE INTO discount_vouchers (code, discount_type, discount_value, min_purchase, max_discount, quota, used_count, active)
+      VALUES
+        ('RBXBARU', 'fixed', 5000, 0, NULL, NULL, 0, TRUE),
+        ('HEMAT10', 'fixed', 10000, 50000, NULL, NULL, 0, TRUE)
+    `);
+    // Safe column migrations for existing databases
+    const migrations = [
+      'ALTER TABLE payment_methods ADD COLUMN account_number VARCHAR(100) NULL',
+      'ALTER TABLE payment_methods ADD COLUMN account_holder VARCHAR(100) NULL',
+      'ALTER TABLE discount_vouchers ADD COLUMN min_purchase INT NOT NULL DEFAULT 0',
+    ];
+    for (const sql of migrations) {
+      await pool.query(sql).catch(() => {});
+    }
   } catch (err) {
     console.error('[DB Init Error]', err.message);
   }

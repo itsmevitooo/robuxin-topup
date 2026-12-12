@@ -19,6 +19,36 @@ export default function AdminSettingsPage() {
   const [savedNotice, setSavedNotice] = useState('');
   const [pendingQrFiles, setPendingQrFiles] = useState({});
   const [qrStatus, setQrStatus] = useState('');
+  const [pmSaveStatus, setPmSaveStatus] = useState('');
+
+  const handleSavePaymentMethods = async () => {
+    const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:4000';
+    try {
+      await Promise.all(
+        adminSettings.paymentChannels.map((ch) =>
+          fetch(`${apiBase}/api/admin/payment-methods/${ch.id}`, {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-admin-role': adminUser?.role || 'Owner',
+            },
+            body: JSON.stringify({
+              active: ch.active,
+              fee_type: ch.feeType || 'fixed',
+              fee_value: ch.feeValue ?? ch.fee ?? 0,
+              instruction: ch.instruction || '',
+              account_number: ch.accountNumber || '',
+              account_holder: ch.accountHolder || '',
+            }),
+          })
+        )
+      );
+      setPmSaveStatus('Pengaturan metode pembayaran berhasil disimpan ke database.');
+    } catch {
+      setPmSaveStatus('Tersimpan di state lokal (server backend tidak terjangkau).');
+    }
+    setTimeout(() => setPmSaveStatus(''), 3000);
+  };
   const [newRoleForm, setNewRoleForm] = useState({
     name: '',
     username: '',
@@ -187,6 +217,17 @@ export default function AdminSettingsPage() {
                   )}
                 </div>
               ))}
+            </div>
+
+            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={handleSavePaymentMethods}
+              >
+                Simpan Metode Pembayaran
+              </button>
+              {pmSaveStatus && <span className="text-success small">{pmSaveStatus}</span>}
             </div>
 
             <form onSubmit={handleSaveTimeout} className="d-flex gap-2 align-items-end">
